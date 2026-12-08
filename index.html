@@ -45,6 +45,24 @@ body:has(.pda-env) .order-pallet-list{grid-template-columns:1fr}
 .order-pallet-card .detail-photos{grid-template-columns:repeat(3,minmax(0,115px));gap:8px}
 .order-pallet-card .detail-photos button{aspect-ratio:1}
 .order-pallet-card .detail-photos button:hover img{border-color:#6390f6}
+.pallet-form .fields{grid-template-columns:repeat(5,minmax(0,1fr))}
+.pick-list{display:grid;gap:8px}
+.pick-item:has(.piece-entry){border:1px solid var(--line);border-radius:9px;background:#fbfcff}
+.pick-item:has(.piece-entry) .select-pallet{border:0}
+.piece-entry{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:0 10px 10px 35px}
+.piece-entry .field{width:min(100%,185px)}
+.piece-entry .tiny{padding-bottom:8px}
+.piece-entry input[aria-invalid="true"]{border-color:#bd4236;background:#fff6f5}
+.shipment-amounts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:5px}
+.shipment-amounts>div{display:grid;gap:3px;border:1px solid #dce8fe;background:#edf4ff;color:#1e50c7;border-radius:9px;padding:9px;min-width:0}
+.shipment-amounts>div+div{background:#edf8f2;border-color:#dcf0e4;color:#14654d}
+.shipment-amounts strong{font-size:19px;line-height:1.2;overflow-wrap:anywhere}
+.shipment-amounts span{font-size:12px}
+.shipment-checks{margin-top:7px}
+@media(max-width:1100px){.pallet-form .fields{grid-template-columns:repeat(3,minmax(0,1fr))}}
+body:has(.pda-env) .pallet-form .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+body:has(.pda-env) .dialog:has(#direct-order){max-width:448px}
+@media(max-width:525px){.pallet-form .fields{grid-template-columns:repeat(2,minmax(0,1fr))}.piece-entry{padding-left:10px}.piece-entry .tiny{padding-bottom:0}}
 </style>
 </head>
 <body>
@@ -95,6 +113,15 @@ const orderSeed = [
  ['诺威电器','配电箱面板','PN-310','A-01',3,22,25],['立新工业','底盘固定板','FP-080','B-02',2,18,30],['启辰机械','减速机端盖','RG-118'],['佳信电气','插接件总成','CN-328'],['华东精密制造','铝合金安装板','AL-242'],['天誉自动化','传感器安装座','SB-510']
 ];
 const seededOrderByPallet = orderSeed.flatMap((order,index)=>Array(order[4]||0).fill(180-index));
+const demoPackSizes = [12,20,8,10,6,12,8,25,6,4,12,8,4,8,6,12,10,8];
+const directDefaults = [
+ {palletCount:2,boxes:20,length:50,width:40,height:30},
+ {palletCount:3,boxes:16,length:45,width:35,height:30},
+ {palletCount:2,boxes:24,length:60,width:40,height:35},
+ {palletCount:1,boxes:18,length:50,width:40,height:30}
+];
+const orderSeedIndex = id => 180-Number(id.slice(-4));
+const seedPallet = item => !item.batchId&&seededOrderByPallet[Number(item.code.split('-').at(-1))-1]===Number(item.orderId.slice(-4));
 function seed(){
  let sequence = 0;
  const orders=[], pallets=[], shipments=[];
@@ -123,12 +150,26 @@ function loadState(){
 let db=loadState();
 const orderBy = id => db.orders.find(order=>order.id===id);
 const palletBy = code => db.pallets.find(pallet=>pallet.code===code);
-const totals = list => ({palletCount:list.length,boxes:list.reduce((sum,item)=>sum+Number(item.boxes),0),volume:list.reduce((sum,item)=>sum+volume(item),0)});
-const stock = () => db.pallets.filter(item=>!item.outboundAt);
+const packSize = item => item.piecesPerBox || (seedPallet(item)?demoPackSizes[orderSeedIndex(item.orderId)]:1);
+const receivedPieces = item => item.boxes*packSize(item);
+const remainingPieces = item => item.outboundAt?0:item.piecesRemaining??receivedPieces(item);
+const stockLine = item => ({...item,boxes:Math.ceil(remainingPieces(item)/packSize(item)),pieces:remainingPieces(item)});
+const shipmentLines = shipment => shipment.lines || shipment.codes.map(code=>{const item=palletBy(code);return {...item,pieces:receivedPieces(item),remaining:0};});
+const totals = list => ({
+ palletCount:list.length,
+ boxes:list.reduce((sum,item)=>sum+Number(item.boxes),0),
+ volume:list.reduce((sum,item)=>sum+volume(item),0),
+ pieces:list.reduce((sum,item)=>sum+(item.pieces??Number(item.boxes)*(Number(item.piecesPerBox)||1)),0)
+});
+const stock = () => db.pallets.filter(item=>remainingPieces(item)>0);
+const stockFor = id => stock().filter(item=>item.orderId===id);
+const stockTotals = list => totals(list.map(stockLine));
+const placeName = item => item.direct?'直出区':item.zone;
+const shipmentKind = item => item.kind==='direct'?'一键出库':item.kind==='pieces'?'按件出库':'整托出库';
 const unique = array => [...new Set(array)];
-const newPallet = () => ({boxes:'',length:'',width:'',height:'',photos:[]});
+const newPallet = () => ({boxes:'',piecesPerBox:'1',length:'',width:'',height:'',photos:[]});
 const newInbound = () => ({id:'',zone:'',operator:people[0],count:'1',items:[newPallet()],error:'',validatePhotos:false});
-const newOutbound = () => ({id:'',operator:people[2],targets:[],scanned:[],checked:false,message:'',type:''});
+const newOutbound = () => ({id:'',operator:people[2],kind:'pallets',targets:[],scanned:[],quantities:{},checked:false,message:'',type:''});
 const screens = {dashboard:['grid','仓库看板'],inbound:['in','订单入库'],inventory:['box','在库库存'],outbound:['out','订单出库'],history:['file','出库记录'],aging:['clock','库龄提醒'],zones:['pin','货位管理']};
 let mode = innerWidth <= 800 ? 'pda' : 'pc';
 let screen = 'dashboard', filters={}, inbound=newInbound(), outbound=newOutbound(), activeModal=null, cameraStream=null, toastTimer;
@@ -173,7 +214,7 @@ function stockRows(pallets=stock()){
   if(!grouped.has(key)) grouped.set(key,{order:orderBy(pallet.orderId),zone:pallet.zone,at:pallet.inboundAt,by:pallet.inboundBy,pallets:[]});
   grouped.get(key).pallets.push(pallet);
  }
- return [...grouped.values()].map(item=>({...item,...totals(item.pallets)})).sort((a,b)=>b.at.localeCompare(a.at));
+ return [...grouped.values()].map(item=>({...item,...stockTotals(item.pallets)})).sort((a,b)=>b.at.localeCompare(a.at));
 }
 function ageRows(){
  const grouped = new Map();
@@ -183,7 +224,7 @@ function ageRows(){
  }
  return [...grouped].map(([id,pallets])=>{
   const oldest=pallets.reduce((first,pallet)=>pallet.inboundAt<first?pallet.inboundAt:first,pallets[0].inboundAt);
-  return {order:orderBy(id),pallets,zones:unique(pallets.map(item=>item.zone)).sort(),oldest,band:ageBand(oldest),...totals(pallets)};
+  return {order:orderBy(id),pallets,zones:unique(pallets.map(item=>item.zone)).sort(),oldest,band:ageBand(oldest),...stockTotals(pallets)};
  }).sort((a,b)=>a.oldest.localeCompare(b.oldest));
 }
 const searchMatch=(order,text)=>[order.id,order.customer,order.goods,order.sku].some(item=>item.toLowerCase().includes(text.trim().toLowerCase()));
@@ -196,13 +237,13 @@ function chartBars(counts){
  return `<div class="plot"><div class="plot-grid">${[1,2,3,4].map((row)=>`<span class="grid-label" style="grid-row:${row}">${step*(4-row)}</span><span class="grid-line" style="grid-row:${row}"></span>`).join('')}${counts.map((count,index)=>`<div class="bar-set" style="grid-column:${index+2}"><button class="bar ${index===3?'warm':''}" style="height:${count/(step*3)*100}%" data-act="age-band" data-id="${index}" aria-label="${['未满一个月','一至两个月','两至三个月','三个月及以上'][index]}，${count} 个订单"><span class="total">${count}</span></button></div><span class="axis" style="grid-column:${index+2}">${['< 1 个月','1–2 个月','2–3 个月','≥ 3 个月'][index]}</span>`).join('')}</div></div>`;
 }
 function inventoryRows(rows,compact=false){
- return table(compact?['订单 / 货物','客户','货位','托盘 / 箱数','体积 (m³)','入库时间','操作']:['订单 / 货物','客户','货位','托盘数','箱数','体积 (m³)','入库人','入库时间','操作'],rows.map(item=>[orderCell(item.order),esc(item.order.customer),badge(item.zone),...(compact?[`${item.pallets.length} 托 / ${item.boxes} 箱`]:[fmt(item.pallets.length),fmt(item.boxes)]),`<span class="num">${vol(item.volume)}</span>`,...(compact?[]:[esc(item.by)]),`<span class="date">${item.at}</span>`,link('详情','order-detail',`data-id="${item.order.id}"`)]));
+ return table(compact?['订单 / 货物','客户','货位','托盘 / 箱数','体积 (m³)','入库时间','操作']:['订单 / 货物','客户','货位','托盘数','箱数','在库件数','体积 (m³)','入库人','入库时间','操作'],rows.map(item=>[orderCell(item.order),esc(item.order.customer),badge(item.zone),...(compact?[`${item.pallets.length} 托 / ${item.boxes} 箱`]:[fmt(item.pallets.length),fmt(item.boxes),fmt(item.pieces)]),`<span class="num">${vol(item.volume)}</span>`,...(compact?[]:[esc(item.by)]),`<span class="date">${item.at}</span>`,link('详情','order-detail',`data-id="${item.order.id}"`)]));
 }
 function inventoryCards(rows){
- return `<div class="task-cards">${rows.map(item=>`<article class="task-card"><div class="between"><b class="code">${item.order.id}</b>${badge(item.zone)}</div><div>${esc(item.order.customer)} · ${esc(item.order.goods)}</div><div class="between"><span class="num small">${statsText(totals(item.pallets))}</span>${link('详情','order-detail',`data-id="${item.order.id}"`)}</div><div class="tiny">${item.at} · ${esc(item.by)} 入库</div></article>`).join('')}</div>`;
+ return `<div class="task-cards">${rows.map(item=>`<article class="task-card"><div class="between"><b class="code">${item.order.id}</b>${badge(item.zone)}</div><div>${esc(item.order.customer)} · ${esc(item.order.goods)}</div><div class="between"><span class="num small">${pieceText(item.pieces)} · ${statsText(item)}</span>${link('详情','order-detail',`data-id="${item.order.id}"`)}</div><div class="tiny">${item.at} · ${esc(item.by)} 入库</div></article>`).join('')}</div>`;
 }
 function dashboardView(){
- const aged=ageRows(), counts=[0,1,2,3].map(band=>aged.filter(item=>item.band===band).length), summary=totals(stock());
+ const aged=ageRows(), counts=[0,1,2,3].map(band=>aged.filter(item=>item.band===band).length), summary=stockTotals(stock());
  const recent=stockRows().slice(0,5);
  const monitor=counts[3]?`<div class="alert-strip">${icon('warning')}<div class="grow"><strong>${counts[3]} 笔客户订单</strong> 已满 3 个月仍有库存待出库</div>${link('查看订单','age','data-id="3"')}</div>`:'';
  const quick=mode==='pda'?`<div class="mobile-dashboard-actions"><button class="pda-quick" data-act="nav" data-id="inbound">${icon('in')}订单入库<span>扫描货位，登记托盘</span></button><button class="pda-quick" data-act="nav" data-id="outbound">${icon('out')}订单出库<span>查找货位，扫码核对</span></button></div>`:'';
@@ -219,13 +260,13 @@ function inventoryResults(){
  return rows.length?inventoryRows(rows)+inventoryCards(rows)+footer(rows.length,'个在库批次'):empty('未找到在库记录','试试其他关键词或货位。');
 }
 function inventoryView(){
- return pageHead('在库库存','按订单与入库批次查看货位、托盘、箱数和体积。',btn('托码查询','scan-modal','','scan')+btn('新建入库','nav','pri','plus','data-id="inbound"'))+`<section class="panel adaptive"><div class="filters">${searchField('inventory-search',filters.search,'订单号 / 客户 / 货物')}<label class="field filter-select">货位区域${zoneField(filters.zone,'inventory-zone')}</label>${btn('清除筛选','clear')}</div><div id="results">${inventoryResults()}</div></section>`;
+ return pageHead('在库库存','按订单与入库批次查看货位、托盘、箱数、剩余件数和体积。',btn('托码查询','scan-modal','','scan')+btn('新建入库','nav','pri','plus','data-id="inbound"'))+`<section class="panel adaptive"><div class="filters">${searchField('inventory-search',filters.search,'订单号 / 客户 / 货物')}<label class="field filter-select">货位区域${zoneField(filters.zone,'inventory-zone')}</label>${btn('清除筛选','clear')}</div><div id="results">${inventoryResults()}</div></section>`;
 }
 function ageResults(){
  const rows=ageRows().filter(item=> (filters.band===undefined||item.band===filters.band) && (!filters.age||item.band>=+filters.age) && (!filters.zone||item.zones.includes(filters.zone)) && searchMatch(item.order,filters.search||''));
- const list=rows.map(item=>[orderCell(item.order),esc(item.order.customer),item.zones.map(zone=>badge(zone)).join(' '),`${item.pallets.length}`,fmt(item.boxes),vol(item.volume),`<span class="date">${item.oldest.slice(0,10)}</span>`,`${ageBadge(item.band)} <span class="tiny">${daysSince(item.oldest)} 天</span>`,link('详情','order-detail',`data-id="${item.order.id}"`)]);
- const cards=`<div class="task-cards">${rows.map(item=>`<article class="task-card"><div class="between"><b class="code">${item.order.id}</b>${ageBadge(item.band)}</div><div>${esc(item.order.customer)} · ${esc(item.order.goods)}</div><div>${item.zones.map(zone=>badge(zone)).join(' ')} <span class="tiny">${item.pallets.length} 托 / ${item.boxes} 箱</span></div><div class="between"><span class="tiny">在库 ${daysSince(item.oldest)} 天</span>${link('详情','order-detail',`data-id="${item.order.id}"`)}</div></article>`).join('')}</div>`;
- return rows.length?table(['订单 / 货物','客户','货位','在库托盘','在库箱数','体积 (m³)','最早入库','库龄','操作'],list)+cards+footer(rows.length,'个在库订单'):empty('没有符合条件的订单','可调整时间、货位或搜索词。');
+ const list=rows.map(item=>[orderCell(item.order),esc(item.order.customer),item.zones.map(zone=>badge(zone)).join(' '),`${item.pallets.length}`,fmt(item.boxes),fmt(item.pieces),vol(item.volume),`<span class="date">${item.oldest.slice(0,10)}</span>`,`${ageBadge(item.band)} <span class="tiny">${daysSince(item.oldest)} 天</span>`,link('详情','order-detail',`data-id="${item.order.id}"`)]);
+ const cards=`<div class="task-cards">${rows.map(item=>`<article class="task-card"><div class="between"><b class="code">${item.order.id}</b>${ageBadge(item.band)}</div><div>${esc(item.order.customer)} · ${esc(item.order.goods)}</div><div>${item.zones.map(zone=>badge(zone)).join(' ')} <span class="tiny">${item.pallets.length} 托 / ${item.boxes} 箱 / ${pieceText(item.pieces)}</span></div><div class="between"><span class="tiny">在库 ${daysSince(item.oldest)} 天</span>${link('详情','order-detail',`data-id="${item.order.id}"`)}</div></article>`).join('')}</div>`;
+ return rows.length?table(['订单 / 货物','客户','货位','在库托盘','在库箱数','在库件数','体积 (m³)','最早入库','库龄','操作'],list)+cards+footer(rows.length,'个在库订单'):empty('没有符合条件的订单','可调整时间、货位或搜索词。');
 }
 function agingView(){
  const aged=ageRows(), months=[1,2,3];
@@ -233,13 +274,17 @@ function agingView(){
  const selectedBand = filters.band!==undefined && filters.band!==3;
  return pageHead('库龄提醒','同一客户订单只计一次，以订单内最早一托仍在库的入库日期为准。')+`<div class="metrics age-summary">${metric('全部在库订单',aged.length,'单','订单仍有货物在库','file','','age')}${months.map(month=>metric(`满 ${month} 个月`,aged.filter(item=>item.band>=month).length,'单','包含更长库龄订单','clock',month===3?'orange':month===2?'violet':'green','age',month)).join('')}</div><section class="panel adaptive">${panelHead('未出清订单','满月按日历计算；筛选结果包含库龄更长的订单。')}<div class="filters"><div class="choices" aria-label="库龄筛选">${choices.map(([value,label])=>`<button class="${!selectedBand&&String(filters.age??(filters.band===3?3:''))===String(value)?'on':''}" data-act="age-filter" data-id="${value}">${label}</button>`).join('')}${selectedBand?`<button class="on" data-act="age-band" data-id="${filters.band}">${['未满 1 个月','1–2 个月','2–3 个月'][filters.band]}</button>`:''}</div></div><div class="filters" style="padding-top:0">${searchField('age-search',filters.search,'订单号 / 客户 / 货物')}<label class="field filter-select">货位区域${zoneField(filters.zone,'age-zone')}</label></div><div id="results">${ageResults()}</div></section>`;
 }
+const pieceText = count => `${fmt(count)} 件`;
+const orderRemainingAtShipment = item => item.orderRemaining??null;
 function historyResults(){
  const rows=db.shipments.slice().sort((a,b)=>b.at.localeCompare(a.at)||b.id.localeCompare(a.id)).filter(item=>searchMatch(orderBy(item.orderId),filters.search||'')&&(!filters.from||item.at.slice(0,10)>=filters.from)&&(!filters.to||item.at.slice(0,10)<=filters.to));
- function rowData(item){const order=orderBy(item.orderId);const summary=totals(item.codes.map(palletBy));return {order,summary,action:link('详情','shipment-detail',`data-id="${item.id}"`)};}
- const list=rows.map(item=>{const {order,summary,action}=rowData(item);return [orderCell(order),esc(order.customer),fmt(summary.palletCount),fmt(summary.boxes),vol(summary.volume),esc(item.by),`<span class="date">${item.at}</span>`,action];});
- const cards=`<div class="task-cards">${rows.map(item=>{const {order,summary,action}=rowData(item);return `<article class="task-card"><div class="between"><b class="code">${order.id}</b>${badge('已出库','ok')}</div><div>${esc(order.customer)} · ${esc(order.goods)}</div><div class="between"><span>${statsText(summary)}</span>${action}</div><div class="tiny">${item.at} · ${esc(item.by)} 出库</div></article>`;}).join('')}</div>`;
- return rows.length?table(['订单 / 货物','客户','出库托盘','出库箱数','体积 (m³)','出库人','出库时间','操作'],list)+cards+footer(rows.length,'个出库批次'):empty('未找到出库记录','试试其他关键词或日期。');
+ const entries=rows.map(item=>({item,order:orderBy(item.orderId),summary:totals(shipmentLines(item)),action:link('详情','shipment-detail',`data-id="${item.id}"`)}));
+ const remainder=item=>orderRemainingAtShipment(item)===null?'—':pieceText(item.orderRemaining);
+ const list=entries.map(({item,order,summary,action})=>[orderCell(order),esc(order.customer),badge(shipmentKind(item),item.kind==='direct'?'ok':''),fmt(summary.pieces),remainder(item),`${summary.palletCount} 托 / ${fmt(summary.boxes)} 箱`,vol(summary.volume),esc(item.by),`<span class="date">${item.at}</span>`,action]);
+ const cards=`<div class="task-cards">${entries.map(({item,order,summary,action})=>`<article class="task-card"><div class="between"><b class="code">${order.id}</b>${badge(shipmentKind(item),'ok')}</div><div>${esc(order.customer)} · ${esc(order.goods)}</div><div class="between"><span>出库 ${pieceText(summary.pieces)} · 剩余 ${remainder(item)}</span>${action}</div><div class="tiny">${statsText(summary)} · ${item.at} · ${esc(item.by)}</div></article>`).join('')}</div>`;
+ return rows.length?table(['订单 / 货物','客户','出库方式','本次出库件数','出库后剩余','涉及托盘 / 箱数','体积 (m³)','出库人','出库时间','操作'],list)+cards+footer(rows.length,'个出库批次'):empty('未找到出库记录','试试其他关键词或日期。');
 }
+
 function historyView(){
  return pageHead('出库记录','查看每次出库对应的客户、货物、数量、操作人和时间。',btn('新建出库','nav','pri','out','data-id="outbound"'))+`<section class="panel adaptive"><div class="filters">${searchField('history-search',filters.search,'订单号 / 客户 / 货物')}<label class="field">开始日期<input type="date" id="history-from" value="${esc(filters.from)}"></label><label class="field">结束日期<input type="date" id="history-to" value="${esc(filters.to)}"></label>${btn('清除筛选','clear')}</div><div id="results">${historyResults()}</div></section>`;
 }
@@ -247,11 +292,11 @@ function orderSelect(id,current,orders){
  return `<select id="${id}" required>${listOptions(orders.map(order=>[order.id,`${order.id} · ${order.customer} · ${order.goods}`]),current,'请选择客户订单')}</select>`;
 }
 function palletInputs(item,index){
- const dimensions=[['boxes','箱数','例 24'],['length','箱长 (cm)','例 60'],['width','箱宽 (cm)','例 40'],['height','箱高 (cm)','例 35']];
+ const dimensions=[['boxes','箱数','例 24'],['piecesPerBox','每箱件数','例 12'],['length','箱长 (cm)','例 60'],['width','箱宽 (cm)','例 40'],['height','箱高 (cm)','例 35']];
  const missing=inbound.validatePhotos&&item.photos.length===0;
  const hint=missing?`aria-invalid="true" aria-describedby="photo-error-${index}"`:'';
  return `<div class="pallet-form"><div class="between"><span class="pallet-title">托盘 ${String(index+1).padStart(2,'0')}</span><span class="kg" id="pallet-volume-${index}">${vol(volume(item))} m³</span></div>
- <div class="fields">${dimensions.map(([key,label,placeholder])=>`<label class="field">${label}<input type="number" min="${key==='boxes'?1:.01}" max="${key==='boxes'?99999:10000}" step="${key==='boxes'?'1':'0.01'}" inputmode="${key==='boxes'?'numeric':'decimal'}" required data-pallet="${index}" data-field="${key}" value="${esc(item[key])}" placeholder="${placeholder}"></label>`).join('')}</div>
+ <div class="fields">${dimensions.map(([key,label,placeholder])=>`<label class="field">${label}<input type="number" min="${['boxes','piecesPerBox'].includes(key)?1:.01}" max="${['boxes','piecesPerBox'].includes(key)?99999:10000}" step="${['boxes','piecesPerBox'].includes(key)?'1':'0.01'}" inputmode="${['boxes','piecesPerBox'].includes(key)?'numeric':'decimal'}" required data-pallet="${index}" data-field="${key}" value="${esc(item[key])}" placeholder="${placeholder}"></label>`).join('')}</div>
  <div class="pallet-photo-field ${missing?'missing':''}" id="pallet-photos-${index}">
  <div class="between"><span class="small"><b>托盘照片</b> <span class="photo-required">必填</span></span><span class="tiny">${item.photos.length} / 3 张</span></div>
  <div class="photo-list">${item.photos.map((src,num)=>`<div class="thumb"><img src="${src}" alt="托盘 ${index+1} 照片 ${num+1}"><button type="button" aria-label="移除照片 ${num+1}" data-act="remove-photo" data-id="${index}" data-num="${num}">×</button></div>`).join('')}${item.photos.length<3?`<label class="upload">${icon('camera')}拍照<input aria-label="托盘 ${index+1} 拍照" type="file" accept="image/*" capture="environment" data-photo="${index}" ${hint}></label><label class="upload">${icon('photo')}上传照片<input aria-label="托盘 ${index+1} 上传照片" type="file" accept="image/*" multiple data-photo="${index}" ${hint}></label>`:''}</div>
@@ -260,28 +305,60 @@ function palletInputs(item,index){
 function inboundSummary(){
  const order=orderBy(inbound.id), sum=totals(inbound.items);
  const withPhotos=inbound.items.filter(item=>item.photos.length>0).length;
- return `<ul class="summary-list"><li><span>客户</span><b>${esc(order?.customer||'待选择')}</b></li><li><span>箱内货物</span><b>${esc(order?.goods||'—')}</b></li><li><span>货位</span><b>${inbound.zone||'待扫描或选择'}</b></li><li><span>托盘数</span><b>${sum.palletCount} 托</b></li><li><span>箱数</span><b>${fmt(sum.boxes)} 箱</b></li><li><span>总体积</span><b class="kg">${vol(sum.volume)} m³</b></li><li><span>已登记照片</span><b>${withPhotos} / ${sum.palletCount} 托</b></li></ul>`;
+ return `<ul class="summary-list"><li><span>客户</span><b>${esc(order?.customer||'待选择')}</b></li><li><span>箱内货物</span><b>${esc(order?.goods||'—')}</b></li><li><span>货位</span><b>${inbound.zone||'待扫描或选择'}</b></li><li><span>托盘数</span><b>${sum.palletCount} 托</b></li><li><span>箱数</span><b>${fmt(sum.boxes)} 箱</b></li><li><span>入库件数</span><b>${pieceText(sum.pieces)}</b></li><li><span>总体积</span><b class="kg">${vol(sum.volume)} m³</b></li><li><span>已登记照片</span><b>${withPhotos} / ${sum.palletCount} 托</b></li></ul>`;
 }
 function inboundView(){
- return pageHead('订单入库','选择客户订单，扫描货位，登记每托的箱数、尺寸和照片。',btn('填入演示数据','demo-in','','box'))+`<div class="form-layout"><div class="stack"><section class="panel">${panelHead('入库信息')}<div class="form-body fields"><label class="field full">客户订单 ${orderSelect('in-order',inbound.id,db.orders.slice().sort((a,b)=>Number(db.pallets.some(item=>item.orderId===a.id))-Number(db.pallets.some(item=>item.orderId===b.id))))}</label><label class="field">货位区域${zoneField(inbound.zone,'in-zone','请选择固定货位')}</label><div class="field"><span id="in-scan-label">扫描货位二维码</span><div class="scan-row"><input class="input" id="in-scan" aria-labelledby="in-scan-label" placeholder="如 A-01" autocomplete="off">${btn('扫码','zone-scan','soft','scan')}</div></div><label class="field">入库人${staffSelect(inbound.operator,'in-operator')}</label><label class="field">本次入库托数<input type="number" min="1" max="99" required inputmode="numeric" id="in-count" value="${esc(inbound.count)}"><small>修改托数后按 Enter 或离开输入框。单次最多 99 托。</small></label></div></section><section class="panel" id="in-pallet-section">${inboundPalletSection()}</section></div><aside class="panel form-side">${panelHead('本次入库汇总')}<div class="form-body"><div id="in-summary">${inboundSummary()}</div><div class="subtle">提交后，每托生成一张独立标签，可预览及打印。</div>${inbound.error?`<div class="subtle error" style="margin-top:10px" role="alert">${esc(inbound.error)}</div>`:''}${btn('提交入库并生成托码','submit-in','pri submit','check')}</div></aside></div>`;
+ return pageHead('订单入库','选择客户订单，扫描货位，登记每托的箱数、尺寸和照片。',btn('填入演示数据','demo-in','','box')+btn('一键出库','direct-open','soft','out'))+`<div class="form-layout"><div class="stack"><section class="panel">${panelHead('入库信息')}<div class="form-body fields"><label class="field full">客户订单 ${orderSelect('in-order',inbound.id,db.orders.filter(order=>!db.pallets.some(item=>item.orderId===order.id&&item.direct)).sort((a,b)=>Number(db.pallets.some(item=>item.orderId===a.id))-Number(db.pallets.some(item=>item.orderId===b.id))))}</label><label class="field">货位区域${zoneField(inbound.zone,'in-zone','请选择固定货位')}</label><div class="field"><span id="in-scan-label">扫描货位二维码</span><div class="scan-row"><input class="input" id="in-scan" aria-labelledby="in-scan-label" placeholder="如 A-01" autocomplete="off">${btn('扫码','zone-scan','soft','scan')}</div></div><label class="field">入库人${staffSelect(inbound.operator,'in-operator')}</label><label class="field">本次入库托数<input type="number" min="1" max="99" required inputmode="numeric" id="in-count" value="${esc(inbound.count)}"><small>修改托数后按 Enter 或离开输入框。单次最多 99 托。</small></label></div></section><section class="panel" id="in-pallet-section">${inboundPalletSection()}</section></div><aside class="panel form-side">${panelHead('本次入库汇总')}<div class="form-body"><div id="in-summary">${inboundSummary()}</div><div class="subtle">提交后，每托生成一张独立标签，可预览及打印。</div>${inbound.error?`<div class="subtle error" style="margin-top:10px" role="alert">${esc(inbound.error)}</div>`:''}${btn('提交入库并生成托码','submit-in','pri submit','check')}</div></aside></div>`;
 }
-function outboundView(){
- const order=orderBy(outbound.id);
- const available=stock().filter(item=>item.orderId===outbound.id).sort((a,b)=>a.zone.localeCompare(b.zone)||a.code.localeCompare(b.code));
+function outboundPlan(){
+ const available=stockFor(outbound.id).sort((a,b)=>a.zone.localeCompare(b.zone)||a.code.localeCompare(b.code));
  const chosen=available.filter(item=>outbound.targets.includes(item.code));
  const scanned=chosen.filter(item=>outbound.scanned.includes(item.code));
- const summary=totals(chosen), checkedSummary=totals(scanned), completed=chosen.length>0&&scanned.length===chosen.length;
+ const validQuantity=(item,value)=>Number.isInteger(value)&&value>0&&value<=remainingPieces(item);
+ const lines=chosen.flatMap(item=>{
+  const pieces=outbound.kind==='pieces'?Number(outbound.quantities[item.code]):remainingPieces(item);
+  if(!validQuantity(item,pieces))return [];
+  return [{code:item.code,zone:item.zone,boxes:Math.ceil(pieces/packSize(item)),length:item.length,width:item.width,height:item.height,pieces,remaining:remainingPieces(item)-pieces}];
+ });
+ const before=stockTotals(available).pieces, summary=totals(lines);
+ const quantitiesReady=chosen.length>0&&chosen.length===lines.length;
+ const ready=quantitiesReady&&chosen.length===scanned.length;
+ return {available,chosen,scanned,lines,summary,before,after:before-summary.pieces,quantitiesReady,ready};
+}
+function outboundSummary(order,plan){
+ const {summary,before,after,quantitiesReady,chosen,scanned,lines,ready}=plan;
+ const partial=outbound.kind==='pieces';
+ const scannedRows=scanned.map(item=>{
+  const line=lines.find(entry=>entry.code===item.code);
+  return `<div class="between"><span class="code">${item.code}</span><b>${line?partial?pieceText(line.pieces):`${fmt(line.boxes)} 箱`:'待填件数'}</b></div>`;
+ }).join('');
+ return `<div class="shipment-amounts" aria-live="polite"><div><span>本次出库</span><strong>${quantitiesReady?pieceText(summary.pieces):'—'}</strong></div><div><span>出库后剩余</span><strong>${quantitiesReady?pieceText(after):'—'}</strong></div></div>
+ <ul class="summary-list"><li><span>客户 / 货物</span><b>${order?`${esc(order.customer)} · ${esc(order.goods)}`:'—'}</b></li><li><span>当前在库</span><b>${pieceText(before)}</b></li><li><span>本次计划</span><b>${quantitiesReady?statsText(summary):'—'}</b></li><li><span>已扫码</span><b>${scanned.length} / ${chosen.length} 托</b></li></ul>
+ ${scannedRows?`<div class="subtle shipment-checks"><b>${partial?'逐托核对出库件数':'逐托核对箱数'}</b>${scannedRows}</div>`:''}
+ <label class="checkline"><input type="checkbox" id="out-checked" ${outbound.checked?'checked':''} ${ready?'':'disabled'}><span>${partial?'已核对现场托盘及每托本次出库件数。':'已核对现场托盘总数及每托箱数，确认与扫码结果一致。'}</span></label>
+ ${btn('确认出库','submit-out','pri submit','check',ready&&outbound.checked?'':'disabled')}`;
+}
+function outboundView(){
+ const order=orderBy(outbound.id), plan=outboundPlan();
+ const {available,chosen,scanned}=plan, partial=outbound.kind==='pieces';
  const orders=ageRows().map(item=>item.order).sort((a,b)=>b.id.localeCompare(a.id));
+ const methods=[['pallets','整托出库'],['pieces','按件部分出库']];
  const scanPanel=`<section class="panel">${panelHead('扫描托码',`已扫 ${scanned.length} / ${chosen.length} 托`)}<div class="form-body stack">
   <div class="scan-row"><input class="input" id="out-scan" aria-label="待出库托码" placeholder="扫描托码或手动输入" autocomplete="off">${btn('确认扫码','scan-out','pri','scan')}${btn('相机','out-camera','','camera')}</div>
   <div class="row wrap">${btn('模拟扫待拣货托码','simulate-out','soft','scan',chosen.length===scanned.length?'disabled':'')}${btn('模拟扫错托盘','simulate-wrong')}</div>
   ${outbound.message?`<div class="subtle ${outbound.type}" role="${outbound.type==='error'?'alert':'status'}">${esc(outbound.message)}</div>`:''}
  </div></section>`;
- const pickRows=available.map(pallet=>`<label class="select-pallet"><input type="checkbox" data-target="${pallet.code}" ${chosen.includes(pallet)?'checked':''}><div><div class="code">${pallet.code}</div><div class="tiny">${pallet.zone} 货位 · ${pallet.boxes} 箱 · ${vol(volume(pallet))} m³</div></div>${scanned.includes(pallet)?badge('已扫码','ok'):badge('待扫码','muted')}</label>`).join('');
- const pickPanel=`<section class="panel">${panelHead('待拣货托盘',`本订单当前在库 ${available.length} 托。勾选本次出库的托盘。`)}<div class="form-body stack">${pickRows}</div></section>`;
- const picking=order?scanPanel+pickPanel:`<section class="panel">${empty('请先选择出库订单','选择后可查看货位、勾选托盘并逐托扫码。')}</section>`;
- return pageHead('订单出库','按货位拣货，逐托扫码，核对实物箱数后提交。')+`<div class="form-layout"><div class="stack"><section class="panel">${panelHead('选择出库订单')}<div class="form-body fields"><label class="field full">客户订单${orderSelect('out-order',outbound.id,orders)}</label><label class="field">出库人${staffSelect(outbound.operator,'out-operator')}</label>${order?`<div class="field"><span>拣货区域</span><div class="row wrap">${unique(available.map(item=>item.zone)).map(zone=>badge(zone)).join('')}</div></div>`:''}</div></section>${picking}</div><aside class="panel form-side">${panelHead('出库核对')}<div class="form-body"><ul class="summary-list"><li><span>客户 / 货物</span><b>${order?`${esc(order.customer)} · ${esc(order.goods)}`:'—'}</b></li><li><span>本次计划</span><b>${statsText(summary)}</b></li><li><span>已扫码汇总</span><b>${checkedSummary.palletCount} 托 / ${checkedSummary.boxes} 箱</b></li></ul>${scanned.length?`<div style="margin-top:7px" class="subtle"><b>逐托核对箱数</b>${scanned.map(item=>`<div class="between"><span class="code">${item.code}</span><b>${item.boxes} 箱</b></div>`).join('')}</div>`:''}<label class="checkline"><input type="checkbox" id="out-checked" ${outbound.checked?'checked':''} ${completed?'':'disabled'}><span>已核对现场托盘总数及每托箱数，确认与扫码结果一致。</span></label>${btn('确认出库','submit-out','pri submit','check',completed&&outbound.checked?'':'disabled')}</div></aside></div>`;
+ const pickRows=available.map(pallet=>{
+  const units=remainingPieces(pallet), stockItem=stockLine(pallet), isChosen=chosen.includes(pallet), code=pallet.code;
+  const line=plan.lines.find(item=>item.code===code);
+  return `<div class="pick-item"><label class="select-pallet"><input type="checkbox" data-target="${code}" ${isChosen?'checked':''}><div><div class="code">${code}</div><div class="tiny">${pallet.zone} 货位 · ${pieceText(units)} 在库 · ${fmt(stockItem.boxes)} 箱</div></div>${scanned.includes(pallet)?badge('已扫码','ok'):badge('待扫码','muted')}</label>
+   ${partial&&isChosen?`<div class="piece-entry"><label class="field">本次出库件数<input type="number" min="1" max="${units}" step="1" required inputmode="numeric" value="${esc(outbound.quantities[code])}" data-out-pieces="${code}" aria-describedby="piece-hint-${code}" placeholder="输入件数"></label><small id="piece-hint-${code}" class="tiny">${line?`该托将剩余 ${pieceText(line.remaining)}`:`可出库 ${pieceText(units)}`}</small></div>`:''}</div>`;
+ }).join('');
+ const pickPanel=`<section class="panel">${panelHead('待拣货托盘',partial?'勾选实际取货的托盘，填写每托本次出库件数。':`本订单当前在库 ${available.length} 托。勾选本次出库的托盘。`)}<div class="form-body pick-list">${pickRows}${partial?'<p class="tiny">系统按每箱件数折算箱数与体积，不满一箱按一箱计。</p>':''}</div></section>`;
+ const picking=order?(partial?pickPanel+scanPanel:scanPanel+pickPanel):`<section class="panel">${empty('请先选择出库订单','选择后可查看货位、勾选托盘并逐托扫码。')}</section>`;
+ return pageHead('订单出库','从库存拣货可整托或按件出库，生产完直接发货可一键出库。',btn('一键出库','direct-open','pri','out'))+`<div class="form-layout"><div class="stack"><section class="panel">${panelHead('选择出库订单')}<div class="form-body fields"><label class="field full">客户订单${orderSelect('out-order',outbound.id,orders)}</label><label class="field">出库人${staffSelect(outbound.operator,'out-operator')}</label>${order?`<div class="field"><span>拣货区域</span><div class="row wrap">${unique(available.map(item=>item.zone)).map(zone=>badge(zone)).join('')}</div></div><div class="field full"><span>出库方式</span><div class="choices" aria-label="出库方式">${methods.map(([value,label])=>`<button type="button" data-act="out-kind" data-id="${value}" class="${outbound.kind===value?'on':''}" aria-pressed="${outbound.kind===value}">${label}</button>`).join('')}</div></div>`:''}</div></section>${picking}</div><aside class="panel form-side">${panelHead('出库核对')}<div class="form-body" id="out-summary">${outboundSummary(order,plan)}</div></aside></div>`;
 }
+
 function zonesView(){
  return pageHead('货位管理','固定货位二维码可打印并贴在现场，入库时扫描选择货位。')+`<div class="zone-manager">${zones.map(zone=>{const pallets=stock().filter(item=>item.zone===zone.id);return `<section class="panel zone-card"><div class="row"><img class="qrcode" src="${qr(zone.id)}" alt="${zone.id} 货位二维码"><div><h2 class="section-title">${zone.id}</h2><div class="dim small">${zone.name}</div><div class="tiny">${pallets.length} 托在库 · ${unique(pallets.map(item=>item.orderId)).length} 单</div></div></div><div class="between">${link('查库存','zone-stock',`data-id="${zone.id}"`)}${btn('打印货位码','print-zone','','print',`data-id="${zone.id}"`)}</div></section>`;}).join('')}</div>`;
 }
@@ -364,45 +441,54 @@ function palletPhotos(item){
  // Older versions saved the built-in pallets without images. Match their
  // original order and sequence so only the bundled records receive samples.
  const sequence=Number(item.code.split('-').at(-1));
- const orderNumber=Number(item.orderId.slice(-4));
- if(item.batchId||seededOrderByPallet[sequence-1]!==orderNumber||!DEMO_PHOTOS.length)return {images:[],demo:false};
+ if(!seedPallet(item)||!DEMO_PHOTOS.length)return {images:[],demo:false};
  const photo=DEMO_PHOTOS[(sequence-1)%DEMO_PHOTOS.length];
  return {images:[photo],demo:true};
 }
 function palletPhotoSection(item,fromOrder=false){
  const {images,demo}=palletPhotos(item);
  const caption=`<div class="between"><b class="${fromOrder?'small':'section-title'}">入库照片</b><span class="tiny">${demo?'示例照片 · ':''}${images.length} 张</span></div>`;
- const gallery=images.length?`<div class="detail-photos">${images.map((photo,index)=>`<button type="button" data-act="show-photo" data-id="${item.code}" data-num="${index}" ${fromOrder?'data-from="order"':''} aria-label="放大查看 ${item.code} 的第 ${index+1} 张${demo?'示例照片':'入库照片'}"><img class="photo-preview" src="${photo}" alt="${item.code} 的${demo?'示例照片':'入库照片'} ${index+1}"></button>`).join('')}</div>`:'<p class="tiny">此托无入库照片</p>';
+ const gallery=images.length?`<div class="detail-photos">${images.map((photo,index)=>`<button type="button" data-act="show-photo" data-id="${item.code}" data-num="${index}" ${fromOrder?'data-from="order"':''} aria-label="放大查看 ${item.code} 的第 ${index+1} 张${demo?'示例照片':'入库照片'}"><img class="photo-preview" src="${photo}" alt="${item.code} 的${demo?'示例照片':'入库照片'} ${index+1}"></button>`).join('')}</div>`:`<p class="tiny">${item.direct?'一键出库 · 系统自动登记入库':'此托无入库照片'}</p>`;
  return `<div class="photo-section">${caption}${gallery}</div>`;
 }
 function palletDetail(code){
- const item=palletBy(code), order=orderBy(item.orderId);
- const attributes=[['订单号',order.id],['客户',esc(order.customer)],['货品 / SKU',`${esc(order.goods)} · ${esc(order.sku)}`],['入库货位',item.zone],['箱数 / 体积',`${item.boxes} 箱 / ${vol(volume(item))} m³`],['箱尺寸 (长 × 宽 × 高)',`${item.length} × ${item.width} × ${item.height} cm`],['入库人',esc(item.inboundBy)],['入库时间',item.inboundAt],['出库状态',item.outboundAt?badge('已出库','muted'):badge('在库','ok')]];
+ const item=palletBy(code), order=orderBy(item.orderId), current=stockLine(item);
+ const attributes=[['订单号',order.id],['客户',esc(order.customer)],['货品 / SKU',`${esc(order.goods)} · ${esc(order.sku)}`],['入库货位',placeName(item)],['原入库件数',pieceText(receivedPieces(item))],['当前在库件数',pieceText(current.pieces)],['在库箱数 / 体积',`${fmt(current.boxes)} 箱 / ${vol(volume(current))} m³`],['每箱件数',pieceText(packSize(item))],['箱尺寸 (长 × 宽 × 高)',`${item.length} × ${item.width} × ${item.height} cm`],['入库人',esc(item.inboundBy)],['入库时间',item.inboundAt],['出库状态',item.outboundAt?badge('已出库','muted'):badge('在库','ok')]];
  if(item.outboundAt)attributes.push(['出库人',esc(item.outboundBy)],['出库时间',item.outboundAt]);
- modal(`托盘详情 · ${code}`,`<div class="stack">${details(attributes)}${palletPhotoSection(item)}</div>`,btn('查看订单','order-detail','','file',`data-id="${order.id}"`)+btn('补打托码','print-pallet','pri','print',`data-id="${code}"`));
+ modal(`托盘详情 · ${code}`,`<div class="stack">${details(attributes)}${palletPhotoSection(item)}</div>`,btn('查看订单','order-detail','','file',`data-id="${order.id}"`)+(item.direct?'':btn('补打托码','print-pallet','pri','print',`data-id="${code}"`)));
 }
-function palletTable(list,showStatus){
- return table(['托码','入库货位','箱数','体积 (m³)',...(showStatus?['状态']:[]),'操作'],list.map(item=>[`<span class="code">${item.code}</span>`,badge(item.zone),fmt(item.boxes),vol(volume(item)),...(showStatus?[item.outboundAt?badge('已出库','muted'):badge('在库','ok')]:[]),link('托盘详情','pallet-detail',`data-id="${item.code}"`)]));
+function shipmentTable(list){
+ return table(['托码','货位','出库件数','出库后该托剩余','出库箱数','体积 (m³)','操作'],list.map(item=>[
+  `<span class="code">${item.code}</span>`,badge(item.zone==='DIRECT'?'直出区':item.zone),fmt(item.pieces),pieceText(item.remaining),fmt(item.boxes),vol(volume(item)),link('托盘详情','pallet-detail',`data-id="${item.code}"`)
+ ]));
 }
 function orderDetail(id){
- const order=orderBy(id), list=db.pallets.filter(item=>item.orderId===id), inventory=list.filter(item=>!item.outboundAt);
- const sum=totals(inventory), history=totals(list.filter(item=>item.outboundAt)), addresses=unique(inventory.map(item=>item.zone)).sort();
- const cards=list.map(item=>`<article class="order-pallet-card">
-  <div class="between"><b class="code">${item.code}</b>${item.outboundAt?badge('已出库','muted'):badge('在库','ok')}</div>
-  <div class="between wrap"><span class="small dim">${item.zone} · ${fmt(item.boxes)} 箱 · ${vol(volume(item))} m³</span>${link('托盘详情','pallet-detail',`data-id="${item.code}"`)}</div>
-  ${palletPhotoSection(item,true)}
- </article>`).join('');
- modal(`订单详情 · ${id}`,`<div class="stack">${details([['客户',esc(order.customer)],['箱内货物',esc(order.goods)],['货品 SKU',esc(order.sku)],['在库汇总',statsText(sum)],['在库货位',addresses.join('、')||'—'],['已出库',statsText(history)]])}<div class="photo-section"><h3 class="section-title">托盘及入库照片</h3>${list.length?`<div class="order-pallet-list">${cards}</div>`:empty('此订单暂无托盘')}</div></div>`,dismiss()+(inventory.length?btn('按此订单出库','prepare-out','pri','out',`data-id="${id}"`):''),'wide');
+ const order=orderBy(id), list=db.pallets.filter(item=>item.orderId===id), inventory=stockFor(id);
+ const sum=stockTotals(inventory), shipped=list.reduce((total,item)=>total+receivedPieces(item)-remainingPieces(item),0), addresses=unique(inventory.map(item=>item.zone)).sort();
+ const cards=list.map(item=>{
+  const current=stockLine(item);
+  return `<article class="order-pallet-card">
+   <div class="between"><b class="code">${item.code}</b>${item.outboundAt?badge('已出库','muted'):badge('在库','ok')}</div>
+   <div class="between wrap"><span class="small dim">${placeName(item)} · 在库 ${pieceText(current.pieces)} · ${fmt(current.boxes)} 箱</span>${link('托盘详情','pallet-detail',`data-id="${item.code}"`)}</div>
+   ${palletPhotoSection(item,true)}
+  </article>`;
+ }).join('');
+ modal(`订单详情 · ${id}`,`<div class="stack">${details([['客户',esc(order.customer)],['箱内货物',esc(order.goods)],['货品 SKU',esc(order.sku)],['在库汇总',statsText(sum)],['在库货位',addresses.join('、')||'—'],['剩余在库件数',pieceText(sum.pieces)],['累计已出库件数',pieceText(shipped)]])}<div class="photo-section"><h3 class="section-title">托盘及入库照片</h3>${list.length?`<div class="order-pallet-list">${cards}</div>`:empty('此订单暂无托盘')}</div></div>`,dismiss()+(inventory.length?btn('按此订单出库','prepare-out','pri','out',`data-id="${id}"`):''),'wide');
 }
+
 function showPhoto(code,target){
  const pallet=palletBy(code), index=Number(target.dataset.num), fromOrder=target.dataset.from==='order';
  const {images,demo}=palletPhotos(pallet), label=demo?'示例照片':'入库照片';
  modal(`${code} · ${label} ${index+1}`,`<img class="preview-large" src="${images[index]}" alt="${code} 放大后的${label}">`,btn(fromOrder?'返回订单详情':'返回托盘详情',fromOrder?'order-detail':'pallet-detail','','',`data-id="${fromOrder?pallet.orderId:code}"`));
 }
 function shipmentDetail(id){
- const shipment=db.shipments.find(item=>item.id===id), order=orderBy(shipment.orderId), pallets=shipment.codes.map(palletBy);
- modal(`出库记录 · ${id}`,`<div class="stack">${details([['客户订单',order.id],['客户',esc(order.customer)],['箱内货物',esc(order.goods)],['出库汇总',statsText(totals(pallets))],['出库人',esc(shipment.by)],['出库时间',shipment.at]])}<div><h3 class="section-title">本次出库托盘</h3>${palletTable(pallets,false)}</div></div>`,dismiss(),'wide');
+ const shipment=db.shipments.find(item=>item.id===id), order=orderBy(shipment.orderId), lines=shipmentLines(shipment), summary=totals(lines);
+ const snapshots=[['客户订单',order.id],['客户',esc(order.customer)],['箱内货物',esc(order.goods)],['出库方式',shipmentKind(shipment)],['本次出库件数',pieceText(summary.pieces)],['出库后订单剩余',shipment.orderRemaining===undefined?'—':pieceText(shipment.orderRemaining)],['出库汇总',statsText(summary)],['出库人',esc(shipment.by)],['出库时间',shipment.at]];
+ if(shipment.kind==='direct')snapshots.push(['自动入库时间',palletBy(lines[0].code).inboundAt],['入库人',esc(palletBy(lines[0].code).inboundBy)],['默认入库货位','直出区']);
+ const note=shipment.kind==='direct'?'<div class="subtle good">本次已自动登记入库和出库，订单库存为 0 件。</div>':shipment.kind==='pieces'?'<div class="subtle">本次箱数与体积按每箱件数折算，尾箱按一箱计。</div>':'';
+ modal(`出库记录 · ${id}`,`<div class="stack">${note}${details(snapshots)}<div><h3 class="section-title">本次出库托盘</h3>${shipmentTable(lines)}</div></div>`,dismiss(),'wide');
 }
+
 function scanDialog(kind){
  const lookup=kind==='lookup', location=kind==='zone';
  const title=lookup?'扫描托码查询':location?'扫描货位二维码':'扫描本次出库托码';
@@ -501,9 +587,10 @@ async function addPhotos(input){
 function submitInbound(){
  if(inbound.items.some(item=>uploads.has(item))){toast('请等待照片处理完成后提交。');return;}
  if(!fixCount())return;
+ if(db.pallets.some(item=>item.orderId===inbound.id&&item.direct)){toast('此订单已一键出库。',true);return;}
  if(!orderBy(inbound.id)||!zoneBy(inbound.zone)){inbound.error='请选择客户订单和入库货位。';render();toast(inbound.error,true);return;}
  const invalid=[...app.querySelectorAll('[data-pallet]')].find(input=>!input.validity.valid);
- if(invalid){invalid.reportValidity();toast('请填写每托的箱数及长、宽、高。',true);return;}
+ if(invalid){invalid.reportValidity();toast('请填写每托的箱数、每箱件数及箱尺寸。',true);return;}
  const firstMissing=inbound.items.findIndex(item=>item.photos.length===0);
  if(firstMissing!==-1){
   inbound.validatePhotos=true;
@@ -515,12 +602,19 @@ function submitInbound(){
   return;
  }
  const at=timestamp(), date=at.slice(2,10).replaceAll('-','');
- const list=inbound.items.map((item,index)=>({code:`TP-${date}-${String(db.sequence+index+1).padStart(4,'0')}`,orderId:inbound.id,batchId:`IN-${db.sequence+1}`,zone:inbound.zone,boxes:Number(item.boxes),length:Number(item.length),width:Number(item.width),height:Number(item.height),photos:item.photos.slice(),inboundAt:at,inboundBy:inbound.operator,outboundAt:null,outboundBy:null}));
+ const list=inbound.items.map((item,index)=>({code:`TP-${date}-${String(db.sequence+index+1).padStart(4,'0')}`,orderId:inbound.id,batchId:`IN-${db.sequence+1}`,zone:inbound.zone,boxes:Number(item.boxes),piecesPerBox:Number(item.piecesPerBox),length:Number(item.length),width:Number(item.width),height:Number(item.height),photos:item.photos.slice(),inboundAt:at,inboundBy:inbound.operator,outboundAt:null,outboundBy:null}));
  if(!commit({...db,sequence:db.sequence+list.length,pallets:db.pallets.concat(list)}))return;
  inbound=newInbound();navTo('inventory');labels(list.map(item=>item.code),true);
 }
 function prepareOutbound(id){
- outbound={...newOutbound(),id,operator:outbound.operator,targets:stock().filter(item=>item.orderId===id).map(item=>item.code)};
+ outbound={...newOutbound(),id,operator:outbound.operator,targets:stockFor(id).map(item=>item.code)};
+}
+function setOutboundKind(kind){
+ if(kind===outbound.kind)return;
+ const items=stockFor(outbound.id);
+ outbound={...newOutbound(),id:outbound.id,operator:outbound.operator,kind,targets:kind==='pallets'||items.length===1?items.map(item=>item.code):[]};
+ render();
+ $(`[data-act="out-kind"][data-id="${kind}"]`)?.focus({preventScroll:true});
 }
 function scanOutbound(value){
  const code=normalize(value||'');
@@ -528,23 +622,85 @@ function scanOutbound(value){
  if(!code)outbound.message='请先扫描或输入托码。';
  else if(!outbound.targets.includes(code)||palletBy(code)?.outboundAt)outbound.message='该托盘不是本次出库的货物，请重新扫码';
  else if(outbound.scanned.includes(code)){outbound.message=`${code} 已扫描，请扫描下一托。`;outbound.type='warning';}
- else{const item=palletBy(code);outbound.scanned.push(code);outbound.checked=false;outbound.message=`已扫描 ${code} · ${item.zone} 货位 · ${item.boxes} 箱`;outbound.type='good';}
+ else{
+  const item=palletBy(code);
+  outbound.scanned.push(code);
+  outbound.checked=false;
+  outbound.message=`已扫描 ${code} · ${item.zone} 货位 · 在库 ${pieceText(remainingPieces(item))}`;
+  outbound.type='good';
+ }
  const position=window.scrollY;render();window.scrollTo(0,position);$('#out-scan')?.focus({preventScroll:true});
 }
+function refreshOutboundSummary(){
+ $('#out-summary').innerHTML=outboundSummary(orderBy(outbound.id),outboundPlan());
+}
 function confirmOutbound(){
- const chosen=outbound.targets.map(palletBy);
- if(!outbound.checked||!chosen.length||chosen.some(item=>!item||item.outboundAt||item.orderId!==outbound.id||!outbound.scanned.includes(item.code))){toast('请完成本次托盘扫码和实物核对。',true);return;}
+ const plan=outboundPlan();
+ if(!outbound.checked||!plan.ready){toast('请填写有效件数并完成扫码和实物核对。',true);return;}
  const order=orderBy(outbound.id);
- modal('确认提交出库',`<div class="stack"><p>确认本次扫码结果与实物一致后，提交出库。</p>${details([['订单',order.id],['客户',esc(order.customer)],['出库汇总',statsText(totals(chosen))]])}</div>`,dismiss('返回核对')+btn('提交出库','commit-out','pri','check'),'narrow');
+ modal('确认提交出库',`<div class="stack"><p>确认本次扫码结果与实物一致后，提交出库。</p>${details([['订单',order.id],['客户',esc(order.customer)],['本次出库件数',pieceText(plan.summary.pieces)],['出库后订单剩余',pieceText(plan.after)],['出库汇总',statsText(plan.summary)]])}</div>`,dismiss('返回核对')+btn('提交出库','commit-out','pri','check'),'narrow');
+}
+const dateCode = date=>date.slice(2,10).replaceAll('-','');
+function shipmentRecord(orderId,lines,orderRemaining,kind,at,by){
+ return {id:`OUT-${dateCode(at)}-${String(db.shipments.length+1).padStart(4,'0')}`,orderId,codes:lines.map(line=>line.code),lines,orderRemaining,kind,at,by};
+}
+function finishShipment(shipment,message){
+ outbound=newOutbound();
+ navTo('history');
+ toast(message);
+ shipmentDetail(shipment.id);
 }
 function submitOutbound(){
- const codes=outbound.targets.slice(), at=timestamp();
- if(!outbound.checked||!codes.length||codes.some(code=>palletBy(code)?.orderId!==outbound.id||palletBy(code)?.outboundAt||!outbound.scanned.includes(code)))return;
- const shipment={id:`OUT-${at.slice(2,10).replaceAll('-','')}-${String(db.shipments.length+1).padStart(4,'0')}`,orderId:outbound.id,codes,at,by:outbound.operator};
- const pallets=db.pallets.map(item=>codes.includes(item.code)?{...item,outboundAt:at,outboundBy:outbound.operator}:item);
+ const plan=outboundPlan();
+ if(!outbound.checked||!plan.ready)return;
+ const at=timestamp(), {lines}=plan;
+ const shipment=shipmentRecord(outbound.id,lines,plan.after,outbound.kind,at,outbound.operator);
+ const deductions=new Map(lines.map(line=>[line.code,line.remaining]));
+ const pallets=db.pallets.map(item=>{
+  if(!deductions.has(item.code))return item;
+  const piecesRemaining=deductions.get(item.code);
+  return {...item,piecesRemaining,outboundAt:piecesRemaining===0?at:null,outboundBy:piecesRemaining===0?outbound.operator:null};
+ });
  if(!commit({...db,pallets,shipments:db.shipments.concat(shipment)}))return;
- outbound=newOutbound();navTo('history');toast(`出库成功，已登记 ${codes.length} 托。`);shipmentDetail(shipment.id);
+ finishShipment(shipment,`已出库 ${pieceText(plan.summary.pieces)}，订单剩余 ${pieceText(plan.after)}。`);
 }
+function eligibleDirectOrders(){
+ const used=new Set(db.pallets.map(item=>item.orderId));
+ return db.orders.filter(order=>directDefaults[orderSeedIndex(order.id)-14]&&!used.has(order.id));
+}
+function directOrderInfo(order){
+ const index=orderSeedIndex(order.id), defaults=directDefaults[index-14];
+ return {...defaults,piecesPerBox:demoPackSizes[index]};
+}
+function directPreview(id){
+ const order=eligibleDirectOrders().find(item=>item.id===id);
+ if(!order)return '<div class="subtle">选择订单后，将展示本次自动登记的数据。</div>';
+ const defaults=directOrderInfo(order), list=Array(defaults.palletCount).fill(defaults), summary=totals(list);
+ return `<div class="shipment-amounts"><div><span>本次出库</span><strong>${pieceText(summary.pieces)}</strong></div><div><span>出库后剩余</span><strong>0 件</strong></div></div>
+ ${details([['客户',esc(order.customer)],['货物',esc(order.goods)],['操作人',esc(screen==='inbound'?inbound.operator:outbound.operator)],['入库货位','直出区'],['默认每托',`${defaults.boxes} 箱 · 每箱 ${defaults.piecesPerBox} 件`],['箱尺寸',`${defaults.length} × ${defaults.width} × ${defaults.height} cm`],['入出库数量',statsText(summary)]])}`;
+}
+function openDirect(){
+ const orders=eligibleDirectOrders();
+ const content=orders.length?`<div class="stack"><div class="subtle">用于生产完成后直接发货的订单。系统按订单预设包装自动登记入库，并在同一次操作完成出库。入库货位默认为直出区，照片和扫码自动免填。</div><label class="field">待直出订单${orderSelect('direct-order','',orders)}</label><div class="stack" id="direct-preview">${directPreview('')}</div></div>`:empty('暂无可一键出库的订单','此处显示具备预设包装且尚未办理入库的订单。');
+ modal('一键出库',content,dismiss('返回')+(orders.length?btn('确认一键出库','direct-submit','pri','out','disabled'):''),'narrow');
+}
+function submitDirect(){
+ const order=eligibleDirectOrders().find(item=>item.id===$('#direct-order')?.value);
+ if(!order){toast('此订单已有入库记录，请通过库存出库。',true);return;}
+ const at=timestamp(), by=screen==='inbound'?inbound.operator:outbound.operator, defaults=directOrderInfo(order);
+ const {palletCount,...packing}=defaults;
+ const list=Array.from({length:palletCount},(_,index)=>({
+  ...packing,code:`TP-${dateCode(at)}-${String(db.sequence+index+1).padStart(4,'0')}`,orderId:order.id,
+  batchId:`IN-${db.sequence+1}`,zone:'DIRECT',direct:true,photos:[],inboundAt:at,inboundBy:by,
+  piecesRemaining:0,outboundAt:at,outboundBy:by
+ }));
+ const lines=list.map(({code,zone,boxes,length,width,height,piecesPerBox})=>({code,zone,boxes,length,width,height,pieces:boxes*piecesPerBox,remaining:0}));
+ const shipment=shipmentRecord(order.id,lines,0,'direct',at,by);
+ if(!commit({...db,sequence:db.sequence+list.length,pallets:db.pallets.concat(list),shipments:db.shipments.concat(shipment)}))return;
+ if(inbound.id===order.id)inbound=newInbound();
+ finishShipment(shipment,`已自动入库并出库 ${pieceText(totals(lines).pieces)}。`);
+}
+
 function updateResults(){
  const results=$('#results');if(results)results.innerHTML=({inventory:inventoryResults,aging:ageResults,history:historyResults}[screen])();
 }
@@ -555,6 +711,19 @@ document.addEventListener('input',event=>{
  const target=event.target, id=target.id;
  if(['inventory-search','age-search','history-search'].includes(id)){filters.search=target.value;updateResults();return;}
  if(id==='in-count'){inbound.count=target.value;target.setCustomValidity('');return;}
+ if(target.dataset.outPieces){
+  outbound.quantities[target.dataset.outPieces]=target.value;
+  outbound.checked=false;
+  const item=palletBy(target.dataset.outPieces);
+  const isNumber=target.value!=='';
+  const invalid=target.validity.badInput||(isNumber&&!target.validity.valid);
+  if(invalid)target.setAttribute('aria-invalid','true');
+  else target.removeAttribute('aria-invalid');
+  const hint=$(`#piece-hint-${item.code}`);
+  hint.classList.toggle('photo-required',invalid);
+  hint.textContent=invalid?`请输入 1–${fmt(remainingPieces(item))} 的整数。`:isNumber?`该托将剩余 ${pieceText(remainingPieces(item)-Number(target.value))}`:`可出库 ${pieceText(remainingPieces(item))}`;
+  refreshOutboundSummary();return;
+ }
  if(target.dataset.pallet!==undefined){const index=Number(target.dataset.pallet);inbound.items[index][target.dataset.field]=target.value;refreshInboundSummary(index);}
 });
 document.addEventListener('focusout',event=>{
@@ -571,6 +740,7 @@ document.addEventListener('change',event=>{
  if(target.dataset.photo!==undefined){addPhotos(target);return;}
  if(id==='out-order'){prepareOutbound(target.value);render();$('#out-order')?.focus({preventScroll:true});return;}
  if(id==='out-operator'){outbound.operator=target.value;return;}
+ if(id==='direct-order'){$('#direct-preview').innerHTML=directPreview(target.value);$('[data-act="direct-submit"]').disabled=!target.value;return;}
  if(id==='out-checked'){outbound.checked=target.checked;const submit=$('[data-act="submit-out"]');if(submit)submit.disabled=!target.checked;return;}
  if(target.dataset.target){
   const code=target.dataset.target;
@@ -580,17 +750,19 @@ document.addEventListener('change',event=>{
  }
 });
 function fillDemo(){
- const order=db.orders.find(item=>!db.pallets.some(pallet=>pallet.orderId===item.id))||db.orders.at(-1);
- inbound={...newInbound(),id:order.id,zone:'A-01',operator:inbound.operator,count:'2',items:[{...newPallet(),boxes:'24',length:'60',width:'40',height:'35'},{...newPallet(),boxes:'18',length:'50',width:'40',height:'30'}]};
+ const available=db.orders.filter(order=>!db.pallets.some(item=>item.orderId===order.id&&item.direct));
+ const order=available.find(item=>!db.pallets.some(pallet=>pallet.orderId===item.id))||available.at(-1);
+ inbound={...newInbound(),id:order.id,zone:'A-01',operator:inbound.operator,count:'2',items:[{...newPallet(),boxes:'24',piecesPerBox:'6',length:'60',width:'40',height:'35'},{...newPallet(),boxes:'18',piecesPerBox:'6',length:'50',width:'40',height:'30'}]};
  render();toast('已填入两托演示数据。请为每托添加照片后再提交。');
 }
 const actions={
  nav:id=>navTo(id), mode:id=>{mode=id;closeModal(false);render();window.scrollTo(0,0);}, close:()=>closeModal(),
  age:id=>navTo('aging',{age:id}), 'age-filter':id=>{filters={...filters,age:id,band:undefined};render();$(`[data-act="age-filter"][data-id="${id}"]`)?.focus({preventScroll:true});}, 'age-band':id=>navTo('aging',{band:+id}), 'zone-stock':id=>navTo('inventory',{zone:id}), clear:()=>navTo(screen),
  'scan-modal':()=>scanDialog('lookup'),'zone-scan':selectZone,'out-camera':()=>scanDialog('out'),'camera-start':startCamera,'scan-sample':id=>lookupScan(id),'modal-scan-submit':()=>lookupScan($('#modal-scan').value),
- 'demo-in':fillDemo,'copy-spec':()=>{const {boxes,length,width,height}=inbound.items[0];inbound.items.slice(1).forEach(item=>Object.assign(item,{boxes,length,width,height}));render();toast('已复制首托的箱数与尺寸。');},'remove-photo':(id,target)=>{inbound.items[+id].photos.splice(+target.dataset.num,1);render();}, 'submit-in':submitInbound,
+ 'demo-in':fillDemo,'copy-spec':()=>{const {boxes,piecesPerBox,length,width,height}=inbound.items[0];inbound.items.slice(1).forEach(item=>Object.assign(item,{boxes,piecesPerBox,length,width,height}));render();toast('已复制首托的箱数、每箱件数及尺寸。');},'remove-photo':(id,target)=>{inbound.items[+id].photos.splice(+target.dataset.num,1);render();}, 'submit-in':submitInbound,
  'order-detail':orderDetail,'pallet-detail':palletDetail,'shipment-detail':shipmentDetail,'show-photo':showPhoto,
  'print-zone':printZone,'print-pallet':id=>labels([id]),print:()=>window.print(),
+ 'direct-open':openDirect, 'direct-submit':submitDirect, 'out-kind':setOutboundKind,
  'prepare-out':id=>{prepareOutbound(id);navTo('outbound');}, 'scan-out':()=>scanOutbound($('#out-scan').value),'simulate-out':()=>scanOutbound(outbound.targets.find(code=>!outbound.scanned.includes(code))), 'simulate-wrong':()=>scanOutbound(db.pallets.find(item=>item.orderId!==outbound.id)?.code||'TP-000000-0000'), 'submit-out':confirmOutbound,'commit-out':submitOutbound
 };
 document.addEventListener('click',event=>{
